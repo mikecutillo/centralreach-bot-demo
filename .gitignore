@@ -1,0 +1,15 @@
+.env
+.env.local
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+demo/recording.mp4
+demo/screenshots/*.png
+!demo/screenshots/.gitkeep
+*.log
+.vercel
+node_modules/

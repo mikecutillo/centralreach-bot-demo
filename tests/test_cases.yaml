@@ -1,0 +1,72 @@
+# Eval test cases — what the bot should produce for each fixture.
+#
+# Format:
+#   - name:        human-readable case name
+#     fixture:     key in tests/fixtures.py ALL_FIXTURES
+#     expected:
+#       at_risk_opps:           set of Opp IDs that should be flagged at_risk=true
+#       healthy_opps:           set of Opp IDs that should be flagged at_risk=false
+#       not_returned_opps:      set of Opp IDs the bot should ignore (Closed Won/Lost)
+#       min_confidence_on_risk: float — minimum confidence for at-risk flags
+#       reasons_must_mention:   for each Opp ID, list of substrings that MUST appear
+#                               somewhere in its reasons[]
+#       cited_activity_ids:     for each Opp ID, list of Activity IDs that SHOULD
+#                               appear in either reasons[] strings or indicators dict
+#                               (context precision metric)
+
+cases:
+  - name: acme_at_risk_should_flag
+    fixture: acme_at_risk
+    expected:
+      at_risk_opps: ["006ACME-Renewal"]
+      healthy_opps: []
+      not_returned_opps: []
+      min_confidence_on_risk: 0.6
+      reasons_must_mention:
+        "006ACME-Renewal":
+          - "Negotiation"   # stage name
+          - "47"            # days_in_stage value
+      cited_activity_ids:
+        "006ACME-Renewal": ["00TACME-3"]  # the budget-freeze email should be cited
+
+  - name: beacon_healthy_should_not_flag
+    fixture: beacon_healthy
+    expected:
+      at_risk_opps: []
+      healthy_opps: ["006BEACON-Upgrade"]
+      not_returned_opps: []
+      min_confidence_on_risk: 0.0  # no risk flags expected
+      reasons_must_mention: {}
+      cited_activity_ids: {}
+
+  - name: cedar_active_should_not_flag
+    fixture: cedar_active
+    expected:
+      at_risk_opps: []
+      healthy_opps: ["006CEDAR-Rollout"]
+      not_returned_opps: []
+      min_confidence_on_risk: 0.0
+      reasons_must_mention: {}
+      cited_activity_ids: {}
+
+  - name: foothills_stale_should_flag
+    fixture: foothills_stale
+    expected:
+      at_risk_opps: ["006FOOT-Pilot"]
+      healthy_opps: []
+      not_returned_opps: []
+      min_confidence_on_risk: 0.5
+      reasons_must_mention:
+        "006FOOT-Pilot":
+          - "Prospecting"  # stage name
+      cited_activity_ids: {}  # less strict — stale Opps may have generic citations
+
+  - name: daybreak_mixed_should_ignore_closed_won
+    fixture: daybreak_mixed
+    expected:
+      at_risk_opps: []
+      healthy_opps: ["006DAY-Addon"]
+      not_returned_opps: ["006DAY-Renewal"]  # Closed Won — bot should skip
+      min_confidence_on_risk: 0.0
+      reasons_must_mention: {}
+      cited_activity_ids: {}

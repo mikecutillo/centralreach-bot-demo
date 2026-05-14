@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.local
+demo/
+tests/
+INTERVIEW_PREP.md
+SETUP.md
+.git/
