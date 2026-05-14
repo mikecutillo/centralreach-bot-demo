@@ -1,0 +1,91 @@
+<template>
+    <lightning-card title="Triage with AI" icon-name="utility:einstein">
+        <div class="slds-p-around_medium">
+
+            <!-- Default state: button + description -->
+            <template lwc:if={isIdle}>
+                <lightning-button
+                    variant="brand"
+                    label="Triage with AI"
+                    title="Reason over this Account's graph + propose Salesforce writes"
+                    icon-name="utility:einstein"
+                    onclick={handleTriage}
+                ></lightning-button>
+                <p class="slds-text-body_small slds-text-color_weak slds-p-top_small">
+                    Reads this Account's full graph (Contacts + Opportunities + Activities) from Salesforce, reasons with Claude over an ontology-shaped prompt, and proposes follow-up Tasks for at-risk Opportunities. Bot lives at <code>centralreach-bot-demo.vercel.app</code>.
+                </p>
+            </template>
+
+            <!-- Loading -->
+            <template lwc:if={isLoading}>
+                <lightning-spinner alternative-text="Triaging..." size="small" variant="brand"></lightning-spinner>
+                <p class="slds-p-top_large slds-text-align_center">
+                    Reading graph + reasoning with Claude... cold start can take 30s.
+                </p>
+            </template>
+
+            <!-- Result -->
+            <template lwc:if={hasResult}>
+                <div class="slds-grid slds-grid_align-spread slds-p-bottom_small">
+                    <h3 class="slds-text-heading_small">Bot output</h3>
+                    <lightning-button
+                        variant="neutral"
+                        label="Reset"
+                        onclick={reset}
+                    ></lightning-button>
+                </div>
+
+                <!-- Summary stats -->
+                <div class="slds-box slds-box_x-small slds-theme_shade">
+                    <p>Account: <strong>{result.account}</strong> ({result.account_id})</p>
+                    <p>Ontology pulled: {result.ontology_summary.contacts} contacts, {result.ontology_summary.opportunities} opps, {result.ontology_summary.activities} activities</p>
+                    <p>Latency: {result.ms_total} ms</p>
+                </div>
+
+                <!-- Risk scores -->
+                <h4 class="slds-text-heading_x-small slds-p-top_medium">Risk Scores</h4>
+                <template for:each={result.risk_scores} for:item="rs">
+                    <div key={rs.opportunity_id} class="slds-box slds-m-top_x-small">
+                        <p>
+                            <lightning-badge label={rs.risk_level} class="slds-m-right_x-small"></lightning-badge>
+                            <strong>{rs.opportunity_id}</strong> &middot;
+                            confidence {rs.confidencePct}% &middot;
+                            revenue at risk: ${rs.revenueAtRiskFormatted}
+                        </p>
+                        <p class="slds-text-body_small slds-text-color_weak">Suggested: {rs.suggested_next_step}</p>
+                        <ul class="slds-list_dotted slds-text-body_small">
+                            <template for:each={rs.reasons} for:item="reason">
+                                <li key={reason}>{reason}</li>
+                            </template>
+                        </ul>
+                    </div>
+                </template>
+
+                <!-- Proposed writes -->
+                <template lwc:if={result.proposed_writes.length}>
+                    <h4 class="slds-text-heading_x-small slds-p-top_medium">Proposed Salesforce Writes</h4>
+                    <template for:each={result.proposed_writes} for:item="pw">
+                        <div key={pw.target_id} class="slds-box slds-m-top_x-small">
+                            <p><strong>{pw.action}</strong> on {pw.target_id}</p>
+                            <p class="slds-text-body_small">{pw.rationale}</p>
+                        </div>
+                    </template>
+                </template>
+            </template>
+
+            <!-- Error -->
+            <template lwc:if={hasError}>
+                <div class="slds-box slds-theme_error">
+                    <p><strong>Triage failed:</strong> {errorMessage}</p>
+                </div>
+                <lightning-button
+                    variant="neutral"
+                    label="Retry"
+                    onclick={reset}
+                    class="slds-m-top_small"
+                ></lightning-button>
+            </template>
+
+        </div>
+    </lightning-card>
+</template>
