@@ -83,6 +83,16 @@ centralreach-bot-demo/
 
 **Provider-agnostic LLM client.** [`src/llm_agent.py`](src/llm_agent.py) defines an `LLMProvider` Protocol (interface). The default is Anthropic, but swapping to OpenAI or another provider means writing one new class with a `.complete()` method.
 
+## Surface 6 — Tableau dashboard
+
+The surface a CS team actually looks at every morning isn't a CLI or a chatbot — it's a dashboard. The same bot output that drives every other surface also feeds a Tableau workbook.
+
+- **Artifact:** [`tableau/CentralReach-Triage-Dashboard.twbx`](tableau/CentralReach-Triage-Dashboard.twbx) — a packaged workbook with the data embedded. Open it in Tableau Desktop or the free [Tableau Reader](https://www.tableau.com/products/reader); no setup, no broken paths. Editable source: [`tableau/CentralReach-Triage-Dashboard.twb`](tableau/CentralReach-Triage-Dashboard.twb).
+- **Three worksheets + a dashboard:** Revenue at Risk by Industry, Risk Level × Stage, and a Top At-Risk Opportunities table with bot-cited reasons.
+- **KPIs** (from `data/triage-results.csv`, 30 synthetic ABA-clinic accounts): **23** at-risk opportunities, **$843,837** revenue at risk, **81%** average model confidence.
+- **No Tableau install?** The same CSV renders a live web equivalent at [mikecutillo.vercel.app/dashboard.html](https://mikecutillo.vercel.app/dashboard.html).
+- **Pipeline:** [`scripts/export_triage_csv.py`](scripts/export_triage_csv.py) runs the bot across the AccountGraphs and writes the flat CSV; [`scripts/package_tableau.py`](scripts/package_tableau.py) rewrites the workbook connection to a package-relative path and bundles the portable `.twbx`. Re-run both to refresh the artifact.
+
 ## What this demonstrates from the JD
 
 | JD requirement | Where it lives |
@@ -91,6 +101,7 @@ centralreach-bot-demo/
 | Full-stack LLM ↔ Salesforce integration | `src/sfdc_client.py` (REST API) + `src/llm_agent.py` (Anthropic SDK); CRM context flows into prompts AND structured outputs flow back into SFDC objects |
 | Prompt engineering + output validation | `src/prompts.py` (ontology-shaped templates) + Pydantic schema enforcement in `src/llm_agent.py` |
 | Knowledge-based AI / ontology design | `src/ontology.py` — typed entity graph with explicit relationships, serialized into prompts via tree walk |
+| Surfacing AI insights in dashboards (Tableau — preferred qual) | `tableau/CentralReach-Triage-Dashboard.twbx` + `scripts/package_tableau.py`; same bot output → BI surface, plus a live Plotly mirror at `mikecutillo.vercel.app/dashboard.html` |
 
 ## Roadmap (not implemented, but discussed)
 

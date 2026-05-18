@@ -35,11 +35,23 @@ The bot has three layers, plus a fourth deployment layer:
                               │
                               ▼
 ┌────────────────────────────────────────────────────────────────┐
-│  LAYER 4 — Entry points (4 ways to call the bot)               │
-│  src/cli.py            CLI for engineers                       │
-│  api/triage.py         Vercel HTTP endpoint (public URL)       │
-│  salesforce/...        LWC button + Apex on Account record     │
-│  tests/test_eval.py    Eval harness (also calls bot N times)   │
+│  LAYER 4 — Entry points (4 production surfaces + eval)         │
+│  src/cli.py                              CLI for engineers     │
+│  api/triage.py                           Vercel HTTP endpoint  │
+│  salesforce/...                          LWC + Apex on Account │
+│  mikecutillo.vercel.app/chat             Tool-use chatbot      │
+│  tests/test_eval.py                      Eval harness          │
+└────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌────────────────────────────────────────────────────────────────┐
+│  LAYER 5 — Analytics surface (the dashboards line of the JD)   │
+│  scripts/expand_fixtures.py    30 AccountGraphs (5 real + 25)  │
+│  scripts/export_triage_csv.py  runs bot, writes CSV            │
+│  data/triage-results.csv       35 Opp rows, ready for any BI   │
+│  scripts/build_dashboard.py    renders Plotly HTML + JSON      │
+│  mikecutillo.vercel.app/dashboard   Plotly dashboard (live)    │
+│  tableau/CentralReach-Triage-Dashboard.twbx  in repo (Reader)  │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -234,6 +246,30 @@ Three metadata pieces:
 Deploy with: `sf project deploy start --target-org centralreach` (from the `salesforce/` directory).
 
 Activate by adding the LWC to an Account Lightning Record Page via Lightning App Builder.
+
+### Tool-use chatbot (walking-deck-v2/api/triage-chat.mjs + chat.html)
+
+The fourth production surface. Lives at `mikecutillo.vercel.app/chat`. Conversational interface backed by an Anthropic tool-use loop with 4 tools:
+
+- `list_at_risk_opps` — pulls the at-risk slice from triage-results.json
+- `read_account_graph` — fuzzy-matches an Account by name from fixtures-mirror.json
+- `run_triage` — returns the pre-computed TriageDecision for an Account
+- `show_dashboard` — returns the dashboard URLs
+
+The loop runs at most 5 iterations. Each tool call gets a visible "🔧 used tool X" badge in the UI, so the interviewer can see the bot's decision process. Pre-computed data (no live SFDC dependency) keeps latency low and the demo robust against network/auth glitches.
+
+Why this surface adds something the other 3 don't:
+- CLI / HTTP / LWC all use **structured output** (one shot, return JSON).
+- /chat uses **tool-use** (model decides which function to call, then synthesizes from the result).
+- Talking point: "tool-use is the right pattern when the decision space genuinely branches — structured outputs are right when the flow is always the same. I shipped both so I can speak to the tradeoff."
+
+### Analytics surface (scripts/* + dashboard.html)
+
+The fifth surface — bridging structured outputs into a BI tool, which the JD names explicitly as a day-to-day responsibility.
+
+The pipeline: `expand_fixtures.py` generates 30 AccountGraphs (5 hand-crafted + 25 synthetic, deterministic seed). `export_triage_csv.py` runs the TriageAgent across all 30 and writes a flat CSV. `build_dashboard.py` reads the CSV and outputs (a) `walking-deck-v2/api/triage-results.json` for the chat backend and (b) `walking-deck-v2/dashboard.html` — a self-contained Plotly dashboard with 3 KPIs, a revenue-at-risk bar by industry, a risk-level × stage heatmap, and a top-10 actionable table.
+
+Same CSV can feed Tableau, looker.studio, Hex, or any BI tool — the bot's job is to produce structured data; the BI layer is the surface humans look at.
 
 ### Eval harness (src/eval.py + tests/test_eval.py)
 

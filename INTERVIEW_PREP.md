@@ -7,9 +7,21 @@
 
 ## Opening 90 seconds (memorize the shape, not the words)
 
-"Hi, I'm Mike. I'm a builder who shifted into AI engineering. The last few years I've been integrating LLMs into the kind of business systems your JD describes — Salesforce, CRMs, automation flows.
+"Hi, I'm Mike. I'm a builder who shifted into AI engineering. The last few years I've been integrating LLMs into the kind of business systems your JD describes — Salesforce, CRMs, automation flows, BI dashboards.
 
-When I read this JD, it lined up almost word-for-word with patterns I've already built. So instead of just talking about it, I built you a working version of the role over the last three days — an LLM bot that reads a Salesforce Account graph, reasons about churn risk with cited evidence, and writes structured follow-up tasks back into the CRM. Happy to demo it any time during the conversation."
+When I read this JD, it lined up almost word-for-word with patterns I've already built. So instead of just talking about it, I built you a working version of the role this week. The same triage engine reads a Salesforce Account graph, reasons about churn risk with cited evidence, and writes structured follow-up tasks back — and I've exposed it through four surfaces: a Python CLI, an HTTP API, a Salesforce Lightning Web Component on the Account record, and a conversational tool-use chatbot. Plus a Tableau-ready dashboard surfacing the bot's outputs. Happy to demo any of them."
+
+---
+
+## Four demo surfaces (pick based on interviewer interest)
+
+| Surface | URL / Command | What it shows | Best for showing… |
+|---|---|---|---|
+| **1. CLI** | `python -m src.cli triage --account "Acme ABA Clinic"` | End-to-end read → reason → propose → confirm → write | Multi-step AI automation pillar |
+| **2. HTTP API** | `POST centralreach-bot-demo.vercel.app/api/triage` | Same flow as a public web API | Productionization, integration story |
+| **3. Salesforce LWC** | "Triage with AI" button on any Account record | Native-Salesforce surface, Apex callout to bot, LWC renders results | Full-stack SFDC integration pillar |
+| **4. Tool-use chatbot** | `mikecutillo.vercel.app/chat` | Anthropic tool-use loop choosing between 4 tools | Tool-use literacy, conversational AI literacy |
+| **5. Dashboard** | `mikecutillo.vercel.app/dashboard.html` | Plotly viz of all bot outputs across 30 accounts; same data also bundled as a portable Tableau `.twbx` committed to the public repo | Tableau / BI / RevOps pillar |
 
 ---
 
@@ -76,7 +88,17 @@ Steps:
 
 **Action:** Designed a typed entity graph in `ontology.py` using Pydantic — Account-has-Contacts, Opportunity-belongs-to-Account, Activity-on-Opportunity. The prompt builder walks the graph and serializes it as a tree, not a flat field dump. The LLM sees the structure of the world, not just attributes.
 
-**Result:** The bot's reasoning cites entity-level relationships (e.g., "Sarah Chen on Opp 006ACME-Renewal raised budget freeze concern on activity 00TACME-3, CFO Priya Patel last engaged 60 days ago"). That's relational reasoning, not attribute matching.
+**Result:** The bot's reasoning cites entity-level relationships (e.g., "Sarah Chen on Opp 006ACME-Renewal raised budget freeze concern on activity 00TACME-3, CFO Priya Patel last engaged 60 days ago"). That's relational reasoning, not attribute matching. The same Pydantic types map cleanly to OWL classes / RDF triples / SKOS concept schemes — pure RDF would be a port, not a rewrite.
+
+### Pillar 5 (Preferred Qual): Tableau / SFDC dashboards in cross-functional analytics
+
+**Situation:** The JD lists Tableau as a preferred qualification AND names it as a day-to-day responsibility: *"Collaborate with Tableau and Salesforce stakeholders to surface AI-driven insights through dashboards."* The reasoning surface CS teams actually look at every morning isn't a CLI or a chatbot — it's a dashboard.
+
+**Task:** Bridge the bot's per-Opportunity structured outputs to a BI surface the CS team would use without engineering involvement.
+
+**Action:** Built a CSV export pipeline (`scripts/export_triage_csv.py`) that runs the LLM bot across 30 hand-crafted + synthetic ABA-clinic AccountGraphs and writes a flat CSV. Then surfaced the data in two parallel dashboards: a Plotly HTML dashboard at `mikecutillo.vercel.app/dashboard.html` (deterministic, deployed) and a Tableau workbook — `scripts/package_tableau.py` bundles a portable `.twbx` (CSV-fed) that's committed to the public repo and opens in Tableau Desktop or the free Tableau Reader. Both render the same KPIs (at-risk count, revenue at risk, avg confidence), a "revenue at risk by industry" bar, a risk-level × stage heatmap, and a top-10 table with bot-cited reasons.
+
+**Result:** The CS-team-facing surface the JD asks for — the Plotly view live and clickable at `mikecutillo.vercel.app/dashboard.html`, the Tableau workbook a real `.twbx` in the public repo anyone can open in Tableau Desktop/Reader. The talking-point line: *"Same bot output, three views — engineers run the CLI, integrators hit the LWC, leadership looks at the dashboard. Different audiences, same source of truth."*
 
 ---
 
@@ -111,6 +133,15 @@ Steps:
 
 ### Q: What's the biggest risk you see in this role?
 **A:** Over-automating in a regulated care domain. ABA therapy is sensitive — clients are kids and families, providers are clinicians, payors are insurance and Medicaid. An AI making bad CRM moves could trigger compliance issues, damage provider trust, or worse. My bias is hard toward human-in-the-loop confirmation for any AI action with stakeholder-facing consequences until measurement proves the AI is calibrated. I'd want to ship the smallest possible AI surface that delivers real value, then expand the autonomy radius as eval data accumulates — not the other way around.
+
+### Q: Have you used Shakudo or SageMaker?
+**A:** Not in production yet — I've been building on the Anthropic SDK + Python directly because the projects I've shipped didn't justify a managed platform's overhead. But I'm familiar with the patterns: SageMaker for managed notebook environments, batch inference, and model deployment endpoints; Shakudo for orchestrating the ML/AI infra stack (data + training + serving) without each team rebuilding it. The agent code already abstracts the model behind an `LLMProvider` Protocol, so adopting either is a config change, not a rewrite. For this use case — read-evaluate-write against Salesforce — what matters more than the platform is the eval framework and the structured-output contract, which travel cleanly across runtime hosts. If the team picks Shakudo or SageMaker for the platform layer, I'd adopt it on day one.
+
+### Q: How would your bot's output flow into the dashboards CS uses today?
+**A:** Three paths depending on freshness need. For batch/daily: bot writes structured outputs to a warehouse table (Snowflake, BigQuery, Redshift), Tableau or Salesforce Reports point at it, refreshes on a cadence. For near-real-time: same structured output, but CDC into a streaming table — Tableau live-connection or Salesforce Real-Time Events surfaces it within seconds. For lowest-friction: bot writes Salesforce custom fields directly (the demo does this — Probability adjustment, Description append), and any existing SFDC dashboard sees the new values without a separate pipeline. The dashboard I showed you (`mikecutillo.vercel.app/dashboard`) uses the simplest version of path 1 — the bot's output is exported to CSV which the BI tool consumes. Same architectural pattern, just decoupled for the demo.
+
+### Q: How did you make the Tableau dashboard?
+**A:** Three steps. (1) `scripts/expand_fixtures.py` generates 30 AccountGraphs — the 5 hand-crafted patterns from `tests/fixtures.py` plus 25 synthetic variations seeded for reproducibility. (2) `scripts/export_triage_csv.py` runs the LLM bot across all 30 and writes `data/triage-results.csv` — one row per Opportunity with risk score, revenue at risk, primary reason, suggested next step. (3) The CSV feeds two parallel dashboards: a Plotly HTML at `dashboard.html` (deterministic, fast to ship, deployed alongside the walking deck) and a Tableau workbook — `scripts/package_tableau.py` bundles a portable `.twbx` (CSV-fed) committed to the public repo, openable in Tableau Desktop or the free Tableau Reader. Both render the same 4 viz — 3 KPIs, revenue-at-risk-by-industry bar, risk-level × stage heatmap, top-10 actionable table. Same source of truth, different surfaces.
 
 ---
 
