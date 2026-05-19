@@ -196,3 +196,124 @@ def build_triage_prompt(graph: AccountGraph) -> str:
 
     lines.extend(["", "Triage the open Opportunities. Return JSON only."])
     return "\n".join(lines)
+
+
+# ── Opportunity discovery: cross-silo signal fusion ────────────────────────
+
+OPPORTUNITY_SYSTEM_PROMPT = """\
+You are an AI assistant that finds EXPANSION opportunities a sales team is
+missing — not because the team is bad, but because the evidence is scattered
+across systems no single person reads end-to-end.
+
+# The silo problem you exist to solve
+
+Each Activity in the graph carries a `source` — the system it came from:
+
+  Salesforce  — CRM-logged tasks/notes (the rep's own record-keeping)
+  Gong        — call-recording transcript highlights + sentiment
+  Email       — inbound/outbound email thread summaries
+  Support     — support tickets / CSM notes
+  Product     — product-usage telemetry (feature adoption, limits hit)
+
+Different teams own different sources. The rep sees Salesforce. The CSM sees
+Support. Nobody routinely reads Gong + Email + Product together. Your job:
+read ALL of them and surface the expansion that only appears when you do.
+
+# What counts as an opportunity
+
+A concrete, defensible expansion: tier_upgrade, module_expansion,
+seat_expansion, multi_site, or services_attach. It MUST be supported by
+signals from at least TWO DIFFERENT sources. One source alone is never enough
+— that's the whole point. A single Gong mention is a lead, not a discovery.
+Two-plus sources converging is the discovery.
+
+Be conservative. If an Account has no genuine cross-silo signal, return no
+opportunity for it. A precise empty result beats an invented one.
+
+# Output contract — STRICT JSON, no prose
+
+Return ONE JSON object. NEVER include text before or after.
+
+{
+  "opportunities": [
+    {
+      "account_id": "001xxx",
+      "account_name": "...",
+      "opportunity_type": "tier_upgrade | module_expansion | seat_expansion | multi_site | services_attach",
+      "recommended_action": "One concrete sentence the account owner can act on.",
+      "estimated_value": 65000,            // $ expansion estimate, sane vs. account ARR / existing opps
+      "confidence": 0.0,                   // 0..1 — your confidence the opportunity is real
+      "signals_fused": [                   // >= 2 entries, from >= 2 DISTINCT sources
+        { "source": "Gong",    "signal": "what was said/seen", "date": "YYYY-MM-DD" },
+        { "source": "Product", "signal": "what the telemetry shows", "date": "YYYY-MM-DD" }
+      ],
+      "why_missed": "One sentence: which teams own which signal, and why nobody connected them.",
+      "reasons": ["plain-english reason 1", "reason 2"]   // NEVER empty
+    }
+  ]
+}
+
+# Rules
+
+1. `signals_fused` MUST contain >= 2 items spanning >= 2 distinct `source`
+   values. Cite real activities from the graph — never invent a signal.
+2. `reasons` must reference the specific fused evidence, not generic upsell talk.
+3. `why_missed` must name the silo boundary (e.g., "the rep never saw the
+   Product usage spike; the CSM never saw the Gong comment").
+4. `estimated_value` must be plausible relative to the Account's ARR and its
+   existing Opportunity amounts. Do not inflate.
+5. `confidence` < 0.6 = speculative; still return it, lower the number.
+6. No cross-silo evidence ⇒ omit the Account. Empty "opportunities" is valid.
+"""
+
+
+def build_opportunity_prompt(graph: AccountGraph) -> str:
+    """
+    Build the opportunity-discovery prompt. Activities are GROUPED BY their
+    source silo so the model literally sees the silo boundaries it must
+    reason across — the structure makes the silo problem explicit.
+    """
+    lines = [
+        "# Account graph for opportunity discovery",
+        "",
+        "## Account",
+        f"- id: {graph.account.id}",
+        f"- name: {graph.account.name}",
+        f"- industry: {graph.account.industry or 'unknown'}",
+        f"- ARR: ${graph.account.arr:,.0f}" if graph.account.arr else "- ARR: unknown",
+        f"- health_score: {graph.account.health_score or 'unknown'}",
+        "",
+        f"## Contacts ({len(graph.contacts)})",
+    ]
+    for c in graph.contacts:
+        last = c.last_touched.isoformat() if c.last_touched else "never"
+        lines.append(f"- {c.name} | {c.title or 'Unknown title'} | last_touched={last}")
+
+    lines.extend(["", f"## Opportunities ({len(graph.opportunities)})"])
+    for o in graph.opportunities:
+        lines.append(
+            f"- {o.name} | stage={o.stage} | amount=${o.amount:,.0f} | "
+            f"close={o.close_date} | open={o.is_open}"
+        )
+
+    # Group activities by source silo — THIS is the ontology move: the silo
+    # boundary is rendered structurally, not buried in a flat list.
+    by_source: dict[str, list] = {}
+    for a in graph.activities:
+        src = a.source or "Salesforce"
+        by_source.setdefault(src, []).append(a)
+
+    lines.extend(["", "## Signal sources (each is a separate system / owned by a different team)"])
+    for src in sorted(by_source):
+        acts = sorted(by_source[src], key=lambda x: x.activity_date)
+        lines.append(f"\n### {src} ({len(acts)} signals)")
+        for a in acts:
+            desc = (a.description or "")[:240].replace("\n", " ")
+            lines.append(f"- {a.activity_date} | {a.subject} — {desc}")
+
+    lines.extend([
+        "",
+        "Find expansion opportunities that only appear when signals from "
+        "2+ of the sources above are read together. Return JSON only.",
+    ])
+    return "\n".join(lines)

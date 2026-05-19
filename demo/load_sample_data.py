@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
 """
-Seed sample data into a Salesforce Developer/Trial org.
+Seed the expanded ~90-account dataset into a Salesforce Developer/Trial org.
 
-Idempotent: re-running is safe. Each create is preceded by a SOQL lookup on
-the natural key (Account.Name, Contact lastname+firstname, Opportunity.Name).
-If found, skip; if not, create.
+Consumes the SAME deterministic generator the dashboards use
+(scripts.expand_fixtures.build_expanded_set) so the live org and the BI views
+tell one coherent story.
+
+Idempotent: re-running is safe. Every create is preceded by a SOQL lookup on
+the natural key (Account.Name, Contact lastname+firstname, Opportunity.Name,
+Task whatid+subject+date). Found ⇒ skip; missing ⇒ create.
+
+Resilient: a single bad record (e.g. a stage value the org's picklist rejects)
+is caught, counted, and the load continues. Best-effort by design — the
+reviewable artifact is the dashboards; the live org is for the LWC/CLI demo.
+
+Multi-source provenance: each Activity carries a `source` silo (Salesforce /
+Gong / Email / Support / Product). Salesforce Task has no standard source
+field, so the silo is preserved in the Subject (already tagged, e.g. "[Gong]")
+and prepended to the Description.
 
 Run from project root after setting up .env:
-    python demo/load_sample_data.py
-
-Creates:
-  - 6 Accounts (ABA / pediatric therapy orgs — credible CentralReach context)
-  - 18 Contacts (3 per Account: Director of Operations, Clinical Director, CFO)
-  - 7 Opportunities across stages (Negotiation, Proposal, Qualification, etc.)
-  - ~7 Activities on Opps (designed so Acme ABA Clinic has a clear at-risk pattern:
-    last touch was 23 days ago, Opp has been stuck in Negotiation for 45+ days).
-
-The Acme ABA Clinic Opp "Acme Q3 Renewal Expansion" is the showcase target —
-it's intentionally stale so the bot has a clear signal to flag.
+    python demo/load_sample_data.py                 # load all ~90
+    python demo/load_sample_data.py --limit 20      # first 20 (faster smoke)
 """
 
 from __future__ import annotations
 
-import os
+import argparse
 import sys
-from datetime import date, timedelta
 from pathlib import Path
 
-# Add parent so we can import src/
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dotenv import load_dotenv
@@ -35,220 +37,168 @@ from simple_salesforce import Salesforce
 
 load_dotenv(override=True)
 
-
-# Demo data — names contain "ABA" / "Care" / "Therapy" so they read as
-# credible CentralReach customers.
-ACCOUNTS = [
-    {"Name": "Acme ABA Clinic", "Industry": "Healthcare", "AnnualRevenue": 4_500_000},
-    {"Name": "Beacon Behavioral Health", "Industry": "Healthcare", "AnnualRevenue": 12_000_000},
-    {"Name": "Cedar Hill Therapy Group", "Industry": "Healthcare", "AnnualRevenue": 2_800_000},
-    {"Name": "Daybreak Autism Center", "Industry": "Healthcare", "AnnualRevenue": 8_400_000},
-    {"Name": "Evergreen ABA Services", "Industry": "Healthcare", "AnnualRevenue": 6_200_000},
-    {"Name": "Foothills Pediatric Therapy", "Industry": "Education", "AnnualRevenue": 3_100_000},
-]
-
-# Contacts — 3 per Account, varying titles
-CONTACT_TEMPLATES = [
-    {"FirstName": "Sarah", "LastName": "Chen", "Title": "Director of Operations"},
-    {"FirstName": "Marcus", "LastName": "Davis", "Title": "Clinical Director"},
-    {"FirstName": "Priya", "LastName": "Patel", "Title": "CFO"},
-]
-
-# Opportunities — names + stages designed so the LLM has clear at-risk patterns to find.
-# The first two for "Acme ABA Clinic" are the showcase: one at-risk Negotiation, one healthy Proposal.
-def build_opps(account_name: str, account_id: str) -> list[dict]:
-    today = date.today()
-    opps = []
-    if "Acme" in account_name:
-        # The headline at-risk Opp — used in the locked demo flow
-        opps.append({
-            "Name": "Acme Q3 Renewal Expansion",
-            "AccountId": account_id,
-            "StageName": "Negotiation",
-            "Amount": 185_000,
-            "CloseDate": (today + timedelta(days=21)).isoformat(),
-            "Probability": 60,
-        })
-        opps.append({
-            "Name": "Acme New Site License",
-            "AccountId": account_id,
-            "StageName": "Proposal",
-            "Amount": 95_000,
-            "CloseDate": (today + timedelta(days=42)).isoformat(),
-            "Probability": 50,
-        })
-    elif "Beacon" in account_name:
-        opps.append({
-            "Name": "Beacon Platform Upgrade",
-            "AccountId": account_id,
-            "StageName": "Qualification",
-            "Amount": 240_000,
-            "CloseDate": (today + timedelta(days=60)).isoformat(),
-            "Probability": 25,
-        })
-    elif "Cedar" in account_name:
-        opps.append({
-            "Name": "Cedar Hill Multi-site Rollout",
-            "AccountId": account_id,
-            "StageName": "Negotiation",
-            "Amount": 120_000,
-            "CloseDate": (today + timedelta(days=14)).isoformat(),
-            "Probability": 70,
-        })
-    elif "Daybreak" in account_name:
-        opps.append({
-            "Name": "Daybreak Annual Renewal",
-            "AccountId": account_id,
-            "StageName": "Closed Won",
-            "Amount": 175_000,
-            "CloseDate": (today - timedelta(days=15)).isoformat(),
-            "Probability": 100,
-        })
-        opps.append({
-            "Name": "Daybreak Add-on: Reporting Module",
-            "AccountId": account_id,
-            "StageName": "Needs Analysis",
-            "Amount": 35_000,
-            "CloseDate": (today + timedelta(days=75)).isoformat(),
-            "Probability": 20,
-        })
-    elif "Evergreen" in account_name:
-        opps.append({
-            "Name": "Evergreen Q4 Expansion",
-            "AccountId": account_id,
-            "StageName": "Proposal",
-            "Amount": 88_000,
-            "CloseDate": (today + timedelta(days=30)).isoformat(),
-            "Probability": 45,
-        })
-    elif "Foothills" in account_name:
-        opps.append({
-            "Name": "Foothills Pilot",
-            "AccountId": account_id,
-            "StageName": "Discovery",
-            "Amount": 24_000,
-            "CloseDate": (today + timedelta(days=90)).isoformat(),
-            "Probability": 15,
-        })
-    return opps
+from scripts.expand_fixtures import build_expanded_set  # noqa: E402
+from src.ontology import AccountGraph  # noqa: E402
 
 
-# Activities — designed so Acme's at-risk Opp has a clear sparse trail
-def build_activities(account_name: str, opp_id: str | None, account_id: str) -> list[dict]:
-    today = date.today()
-    base = []
-    if "Acme" in account_name and opp_id:
-        # Sparse contact history — last touch 23 days ago. This is the LLM signal.
-        base = [
-            {"Subject": "Initial discovery call", "ActivityDate": (today - timedelta(days=67)).isoformat(),
-             "Description": "Mapped current process, identified renewal date."},
-            {"Subject": "Sent commercial proposal", "ActivityDate": (today - timedelta(days=45)).isoformat(),
-             "Description": "Pricing options A/B/C delivered."},
-            {"Subject": "Follow-up email — pricing questions", "ActivityDate": (today - timedelta(days=23)).isoformat(),
-             "Description": "Sarah raised budget freeze concern, needs to confirm Q3 approval with CFO."},
-        ]
-    elif "Beacon" in account_name and opp_id:
-        base = [
-            {"Subject": "Demo with clinical team", "ActivityDate": (today - timedelta(days=12)).isoformat(),
-             "Description": "Positive reception. Asked about FHIR export."},
-            {"Subject": "Sent FHIR export spec doc", "ActivityDate": (today - timedelta(days=5)).isoformat(),
-             "Description": "Awaiting feedback from IT."},
-        ]
-    elif "Cedar" in account_name and opp_id:
-        base = [
-            {"Subject": "Multi-site walkthrough", "ActivityDate": (today - timedelta(days=8)).isoformat(),
-             "Description": "Final negotiations on volume pricing."},
-            {"Subject": "Contract redline review", "ActivityDate": (today - timedelta(days=2)).isoformat(),
-             "Description": "Legal sign-off expected Friday."},
-        ]
-    return [{**a, "WhatId": opp_id, "Status": "Completed", "Priority": "Normal"} for a in base if opp_id]
-
-
-# ── Main ──────────────────────────────────────────────────────────────────
+# ── Idempotent helpers (resilient: never abort the whole run) ──────────────
 
 
 def _get_sf() -> Salesforce:
-    # Use the same OAuth helper as the bot itself, for parity.
     from src.sfdc_client import get_oauth_session
     return get_oauth_session()
 
 
-def _find_or_create_account(sf: Salesforce, payload: dict) -> tuple[str, bool]:
-    """Returns (id, created_flag). Idempotent on Name."""
-    existing = sf.query(f"SELECT Id FROM Account WHERE Name = '{payload['Name']}' LIMIT 1")["records"]
-    if existing:
-        return existing[0]["Id"], False
-    result = sf.Account.create(payload)
-    return result["id"], True
+def _soql_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
-def _find_or_create_contact(sf: Salesforce, account_id: str, payload: dict) -> tuple[str, bool]:
-    """Idempotent on (AccountId, LastName, FirstName)."""
-    soql = (
-        f"SELECT Id FROM Contact WHERE AccountId='{account_id}' "
-        f"AND LastName='{payload['LastName']}' AND FirstName='{payload['FirstName']}' LIMIT 1"
-    )
-    existing = sf.query(soql)["records"]
-    if existing:
-        return existing[0]["Id"], False
-    result = sf.Contact.create({**payload, "AccountId": account_id})
-    return result["id"], True
+def _find_or_create_account(sf: Salesforce, payload: dict) -> tuple[str | None, bool]:
+    try:
+        name = _soql_escape(payload["Name"])
+        existing = sf.query(f"SELECT Id FROM Account WHERE Name = '{name}' LIMIT 1")["records"]
+        if existing:
+            return existing[0]["Id"], False
+        return sf.Account.create(payload)["id"], True
+    except Exception as e:
+        print(f"    ! account '{payload.get('Name')}' failed: {str(e)[:120]}")
+        return None, False
 
 
-def _find_or_create_opp(sf: Salesforce, payload: dict) -> tuple[str, bool]:
-    """Idempotent on (AccountId, Name)."""
-    existing = sf.query(
-        f"SELECT Id FROM Opportunity WHERE AccountId='{payload['AccountId']}' "
-        f"AND Name='{payload['Name']}' LIMIT 1"
-    )["records"]
-    if existing:
-        return existing[0]["Id"], False
-    result = sf.Opportunity.create(payload)
-    return result["id"], True
+def _find_or_create_contact(sf: Salesforce, account_id: str, payload: dict) -> bool:
+    try:
+        ln, fn = _soql_escape(payload["LastName"]), _soql_escape(payload["FirstName"])
+        existing = sf.query(
+            f"SELECT Id FROM Contact WHERE AccountId='{account_id}' "
+            f"AND LastName='{ln}' AND FirstName='{fn}' LIMIT 1"
+        )["records"]
+        if existing:
+            return False
+        sf.Contact.create({**payload, "AccountId": account_id})
+        return True
+    except Exception as e:
+        print(f"    ! contact '{payload.get('FirstName')} {payload.get('LastName')}' failed: {str(e)[:100]}")
+        return False
+
+
+def _find_or_create_opp(sf: Salesforce, payload: dict) -> tuple[str | None, bool]:
+    try:
+        nm = _soql_escape(payload["Name"])
+        existing = sf.query(
+            f"SELECT Id FROM Opportunity WHERE AccountId='{payload['AccountId']}' "
+            f"AND Name='{nm}' LIMIT 1"
+        )["records"]
+        if existing:
+            return existing[0]["Id"], False
+        return sf.Opportunity.create(payload)["id"], True
+    except Exception as e:
+        print(f"    ! opp '{payload.get('Name')}' failed: {str(e)[:120]}")
+        return None, False
 
 
 def _create_activity_if_missing(sf: Salesforce, payload: dict) -> bool:
-    """Idempotent on (WhatId, Subject, ActivityDate)."""
-    existing = sf.query(
-        f"SELECT Id FROM Task WHERE WhatId='{payload['WhatId']}' "
-        f"AND Subject='{payload['Subject']}' AND ActivityDate={payload['ActivityDate']} LIMIT 1"
-    )["records"]
-    if existing:
+    try:
+        subj = _soql_escape(payload["Subject"])
+        existing = sf.query(
+            f"SELECT Id FROM Task WHERE WhatId='{payload['WhatId']}' "
+            f"AND Subject='{subj}' AND ActivityDate={payload['ActivityDate']} LIMIT 1"
+        )["records"]
+        if existing:
+            return False
+        sf.Task.create(payload)
+        return True
+    except Exception as e:
+        print(f"    ! task '{payload.get('Subject')}' failed: {str(e)[:100]}")
         return False
-    sf.Task.create(payload)
-    return True
 
 
-def main() -> None:
+def _split_name(full: str) -> tuple[str, str]:
+    parts = full.strip().split()
+    if len(parts) == 1:
+        return ("", parts[0])
+    return (" ".join(parts[:-1]), parts[-1])
+
+
+# ── Main ───────────────────────────────────────────────────────────────────
+
+
+def _load_graph(sf: Salesforce, graph: AccountGraph, counts: dict) -> None:
+    acc_id, created = _find_or_create_account(sf, {
+        "Name": graph.account.name,
+        "Industry": graph.account.industry or "Healthcare",
+        "AnnualRevenue": int(graph.account.arr or 0),
+    })
+    if acc_id is None:
+        counts["accounts"][2] += 1
+        return
+    counts["accounts"][0 if created else 1] += 1
+    print(f"  {'+' if created else '='} {graph.account.name} ({acc_id})")
+
+    for c in graph.contacts:
+        first, last = _split_name(c.name)
+        if _find_or_create_contact(sf, acc_id, {
+            "FirstName": first, "LastName": last,
+            "Title": c.title or "", "Email": c.email or None,
+        }):
+            counts["contacts"][0] += 1
+        else:
+            counts["contacts"][1] += 1
+
+    opp_id_by_syn: dict[str, str] = {}
+    for o in graph.opportunities:
+        opp_id, o_created = _find_or_create_opp(sf, {
+            "Name": o.name, "AccountId": acc_id,
+            "StageName": o.stage, "Amount": float(o.amount),
+            "CloseDate": o.close_date.isoformat(),
+            "Probability": int(o.probability),
+        })
+        if opp_id is None:
+            counts["opps"][2] += 1
+            continue
+        counts["opps"][0 if o_created else 1] += 1
+        opp_id_by_syn[o.id] = opp_id
+
+    for a in graph.activities:
+        what_id = opp_id_by_syn.get(a.related_to_opp_id or "", acc_id)
+        desc = a.description or ""
+        if a.source and a.source != "Salesforce" and not a.subject.startswith("["):
+            desc = f"[source: {a.source}] {desc}"
+        elif a.source:
+            desc = f"[source: {a.source}] {desc}"
+        if _create_activity_if_missing(sf, {
+            "Subject": a.subject, "ActivityDate": a.activity_date.isoformat(),
+            "Description": desc[:32000], "WhatId": what_id,
+            "Status": "Completed", "Priority": "Normal",
+        }):
+            counts["activities"][0] += 1
+        else:
+            counts["activities"][1] += 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--limit", type=int, default=0, help="0 = all ~90 accounts")
+    args = ap.parse_args()
+
+    expanded = build_expanded_set()
+    if args.limit > 0:
+        expanded = expanded[: args.limit]
+
     sf = _get_sf()
-    counts = {"accounts": [0, 0], "contacts": [0, 0], "opps": [0, 0], "activities": [0, 0]}
+    # [created, skipped, failed]
+    counts = {"accounts": [0, 0, 0], "contacts": [0, 0, 0],
+              "opps": [0, 0, 0], "activities": [0, 0, 0]}
 
-    for acc_payload in ACCOUNTS:
-        acc_id, created = _find_or_create_account(sf, acc_payload)
-        counts["accounts"][0 if created else 1] += 1
-        print(f"  {'+' if created else '='} Account: {acc_payload['Name']} ({acc_id})")
-
-        # Contacts
-        for c in CONTACT_TEMPLATES:
-            _, c_created = _find_or_create_contact(sf, acc_id, c)
-            counts["contacts"][0 if c_created else 1] += 1
-
-        # Opps
-        for opp_payload in build_opps(acc_payload["Name"], acc_id):
-            opp_id, o_created = _find_or_create_opp(sf, opp_payload)
-            counts["opps"][0 if o_created else 1] += 1
-
-            # Activities for this Opp
-            for act_payload in build_activities(acc_payload["Name"], opp_id, acc_id):
-                a_created = _create_activity_if_missing(sf, act_payload)
-                counts["activities"][0 if a_created else 1] += 1
+    print(f"Loading {len(expanded)} accounts into Salesforce (idempotent)…")
+    for i, (label, graph) in enumerate(expanded, start=1):
+        print(f"[{i:>2}/{len(expanded)}] {label}")
+        _load_graph(sf, graph, counts)
 
     print("\n── Summary ──")
-    for label, (created, skipped) in counts.items():
-        print(f"  {label}: {created} created, {skipped} already present (skipped)")
-    if all(skipped > 0 and created == 0 for created, skipped in counts.values()):
-        print("\n  [idempotent re-run — no changes]")
+    for k, (created, skipped, failed) in counts.items():
+        print(f"  {k}: {created} created, {skipped} skipped, {failed} failed")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

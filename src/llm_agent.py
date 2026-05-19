@@ -31,8 +31,21 @@ from typing import Literal, Protocol
 import anthropic
 from pydantic import ValidationError
 
-from .ontology import AccountGraph, ProposedWrite, RiskScore, TriageDecision
-from .prompts import FEW_SHOT_SYSTEM_PROMPT, SYSTEM_PROMPT, build_triage_prompt
+from .ontology import (
+    AccountGraph,
+    OpportunityDecision,
+    OpportunitySignal,
+    ProposedWrite,
+    RiskScore,
+    TriageDecision,
+)
+from .prompts import (
+    FEW_SHOT_SYSTEM_PROMPT,
+    OPPORTUNITY_SYSTEM_PROMPT,
+    SYSTEM_PROMPT,
+    build_opportunity_prompt,
+    build_triage_prompt,
+)
 
 
 # Risk-level → weight used when computing revenue_at_risk.
@@ -163,3 +176,41 @@ def _parse_json_with_fallback(text: str) -> dict:
             pass
 
     raise ValueError(f"Could not parse JSON from LLM output. First 200 chars:\n{text[:200]}")
+
+
+class OpportunityAgent:
+    """
+    Cross-silo opportunity discovery. Same provider + JSON-parse machinery as
+    TriageAgent, different prompt and output contract.
+
+    Integrity guard: an opportunity is kept only if signals_fused spans >= 2
+    DISTINCT sources. Pydantic enforces >= 2 entries; this enforces they came
+    from different silos — "fusing" one silo with itself isn't fusion. Same
+    ethos as RiskScore's non-empty reasons[]: the schema encodes the principle.
+    """
+
+    def __init__(self, provider: LLMProvider | None = None) -> None:
+        self.provider = provider or AnthropicProvider()
+
+    def discover(self, graph: AccountGraph) -> OpportunityDecision:
+        user_prompt = build_opportunity_prompt(graph)
+        raw = self.provider.complete(
+            OPPORTUNITY_SYSTEM_PROMPT, user_prompt, max_tokens=4000
+        )
+        parsed = _parse_json_with_fallback(raw)
+
+        kept: list[OpportunitySignal] = []
+        for o in parsed.get("opportunities", []):
+            try:
+                sig = OpportunitySignal(**o)
+            except ValidationError as e:
+                raise ValueError(
+                    f"Opportunity output failed schema validation: {e}"
+                ) from e
+            # Hard integrity gate: must fuse >= 2 DISTINCT sources.
+            if len(sig.sources) >= 2:
+                kept.append(sig)
+
+        return OpportunityDecision(
+            account_id=graph.account.id, opportunities=kept
+        )

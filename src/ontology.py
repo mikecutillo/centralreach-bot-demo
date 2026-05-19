@@ -51,6 +51,9 @@ class Activity(BaseModel):
     activity_date: date
     description: str | None = None
     related_to_opp_id: str | None = None  # if attached to an Opp
+    source: str | None = None  # originating silo: Salesforce | Gong | Email | Support | Product
+                               # None = legacy/CRM-native. The opportunity-discovery
+                               # path fuses signals ACROSS distinct sources.
 
 
 class Opportunity(BaseModel):
@@ -175,6 +178,54 @@ class ProposedWrite(BaseModel):
     target_id: str  # Opp ID or Account ID
     fields: dict  # what to write
     rationale: str  # plain English explanation
+
+
+# ── Opportunity-discovery: cross-silo signal fusion ────────────────────────
+
+
+class OpportunitySignal(BaseModel):
+    """
+    An expansion/upsell opportunity the bot surfaced by FUSING signals that
+    normally live in separate systems (Salesforce, Gong call recordings,
+    email threads, support tickets, product-usage telemetry).
+
+    The whole point: each signal is weak on its own and owned by a different
+    team, so no single person was positioned to connect them. The bot reads
+    across the silos and surfaces the opportunity nobody saw.
+
+    Schema-enforced guarantees (mirror the RiskScore design ethos):
+      - signals_fused: >= 2 entries from DISTINCT sources (no "fusion" of one
+        silo). Each entry: {"source": "...", "signal": "...", "date": "..."}.
+      - reasons: non-empty. No surfaced opportunity without an explanation.
+    """
+
+    account_id: str
+    account_name: str
+    opportunity_type: str  # tier_upgrade | module_expansion | seat_expansion | multi_site | services_attach
+    recommended_action: str  # plain-English next step a human can act on
+    estimated_value: float = 0.0  # $ expansion estimate (model-proposed, range-bounded in prompt)
+    confidence: float = Field(ge=0.0, le=1.0)
+    signals_fused: list[dict] = Field(min_length=2)  # >= 2 cross-silo evidence items
+    why_missed: str  # one sentence: why no single team would have spotted this
+    reasons: list[str] = Field(min_length=1)  # no surfaced opp without explanation
+    timestamp: str = Field(default_factory=lambda: datetime.now().isoformat())
+
+    @property
+    def sources(self) -> list[str]:
+        """Distinct silos this opportunity was fused from."""
+        seen: list[str] = []
+        for s in self.signals_fused:
+            src = str(s.get("source", "")).strip()
+            if src and src not in seen:
+                seen.append(src)
+        return seen
+
+
+class OpportunityDecision(BaseModel):
+    """Full opportunity-discovery output for one Account."""
+
+    account_id: str
+    opportunities: list[OpportunitySignal] = Field(default_factory=list)
 
 
 # Resolve forward reference

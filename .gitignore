@@ -13,3 +13,8 @@ demo/screenshots/*.png
 *.log
 .vercel
 node_modules/
+
+# Internal interview prep — never publish (panel must not see the playbook)
+INTERVIEW_PREP.md
+INTERVIEW_DAY.md
+HANDOFF.md

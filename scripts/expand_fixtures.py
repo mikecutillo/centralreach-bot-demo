@@ -35,38 +35,39 @@ INDUSTRIES = [
     "Special Education",
 ]
 
-# Realistic-sounding ABA / behavioral-health clinic names.
+# Realistic-sounding ABA / behavioral-health clinic names (>=90 for ~85 synthetic).
 SYNTHETIC_NAMES = [
-    "Northshore ABA Services",
-    "Pacific Behavioral Care",
-    "Rocky Mountain Pediatric Therapy",
-    "Meridian Autism Center",
-    "Sunrise Spectrum Services",
-    "Lakeside Developmental Clinic",
-    "Evergreen Behavioral Group",
-    "Harbor Hill Therapy",
-    "Crestline Autism Network",
-    "Riverbend Pediatric Services",
-    "Summit ABA Collaborative",
-    "Brightpath Behavioral Health",
-    "Mosaic Care Partners",
-    "Stillwater Therapy Group",
-    "Highland Pediatric ABA",
-    "Maple Grove Behavioral",
-    "Coastal Cognitive Care",
-    "Trailhead Therapy Services",
-    "Pinecrest Autism Services",
-    "Westfield Behavioral Health",
-    "Cascade Pediatric Therapy",
-    "Beacon Bay ABA",
-    "Cardinal Care Therapy",
-    "Granite State Behavioral",
-    "Heartland Autism Center",
-    "Willow Creek Pediatric",
-    "Iron Mountain ABA",
-    "Sagebrush Behavioral",
-    "Oakridge Therapy Partners",
-    "Bluebird Special Services",
+    "Northshore ABA Services", "Pacific Behavioral Care", "Rocky Mountain Pediatric Therapy",
+    "Meridian Autism Center", "Sunrise Spectrum Services", "Lakeside Developmental Clinic",
+    "Evergreen Behavioral Group", "Harbor Hill Therapy", "Crestline Autism Network",
+    "Riverbend Pediatric Services", "Summit ABA Collaborative", "Brightpath Behavioral Health",
+    "Mosaic Care Partners", "Stillwater Therapy Group", "Highland Pediatric ABA",
+    "Maple Grove Behavioral", "Coastal Cognitive Care", "Trailhead Therapy Services",
+    "Pinecrest Autism Services", "Westfield Behavioral Health", "Cascade Pediatric Therapy",
+    "Beacon Bay ABA", "Cardinal Care Therapy", "Granite State Behavioral",
+    "Heartland Autism Center", "Willow Creek Pediatric", "Iron Mountain ABA",
+    "Sagebrush Behavioral", "Oakridge Therapy Partners", "Bluebird Special Services",
+    "Silverpine ABA Group", "Clearwater Spectrum Center", "Birchwood Behavioral Partners",
+    "Red Cedar Pediatric Therapy", "Northgate Autism Services", "Fairhaven Developmental",
+    "Sandhill Behavioral Health", "Tidewater ABA Collaborative", "Greenfield Therapy Network",
+    "Aspen Ridge Autism Center", "Brookline Pediatric Behavioral", "Copperleaf Care Group",
+    "Driftwood Therapy Services", "Echo Valley Behavioral", "Foxglove Autism Partners",
+    "Glacier Peak Pediatric", "Hollybrook ABA Services", "Ironwood Spectrum Center",
+    "Junction City Behavioral", "Kestrel Developmental Clinic", "Larkspur Autism Network",
+    "Marigold Pediatric Therapy", "Nightingale Behavioral Care", "Onyx Coast ABA",
+    "Pebble Creek Therapy Group", "Quail Run Autism Center", "Rosewood Behavioral Partners",
+    "Saddleback Pediatric ABA", "Timberline Spectrum Services", "Umbra Behavioral Health",
+    "Vista Verde Autism Center", "Wildflower Therapy Network", "Yellowstone Pediatric Behavioral",
+    "Zephyr ABA Collaborative", "Alderwood Developmental", "Blue Heron Behavioral",
+    "Canyon Creek Autism Services", "Dogwood Pediatric Therapy", "Elmhurst Spectrum Center",
+    "Fernbank Behavioral Group", "Goldenrod ABA Partners", "Hawthorne Therapy Services",
+    "Indigo Bay Autism Center", "Juniper Hill Behavioral", "Kingfisher Pediatric ABA",
+    "Lighthouse Spectrum Care", "Meadowbrook Behavioral", "North Star Autism Network",
+    "Orchard Lane Therapy", "Prairie Sky Pediatric", "Quartz Mountain Behavioral",
+    "Riverstone Autism Services", "Sequoia Developmental Clinic", "Tradewinds Behavioral Care",
+    "Union Park Pediatric ABA", "Verdant Spectrum Center", "Whispering Pines Therapy",
+    "Crossroads Autism Partners", "Sunhaven Behavioral Group", "Three Rivers Pediatric Therapy",
+    "Lantern Bay ABA Services", "Mapleton Spectrum Center", "Cobalt Care Behavioral",
 ]
 
 # Realistic contact first/last name pools
@@ -312,19 +313,132 @@ def _pattern_mixed_addon(rng: random.Random, name: str, industry: str, idx: int)
     )
 
 
+# ── Cross-silo signal fusion (the opportunity-discovery dataset) ───────────
+#
+# Each "hidden_expansion" account carries 3 signals from DIFFERENT source
+# silos (Gong / Email / Product / Support) that are individually weak and
+# owned by different teams — so nobody connected them. The OpportunityAgent
+# fuses them into a concrete expansion. No open expansion Opp exists on these
+# accounts on purpose: the point is the opportunity was invisible.
+
+SIGNAL_KINDS = ["multi_site", "module_expansion", "seat_expansion",
+                "tier_upgrade", "services_attach"]
+
+
+def _signal_activities(rng: random.Random, idx: int, today: date):
+    """Return (kind, [Activity]) — 3 cross-silo signals for a latent expansion."""
+    kind = rng.choice(SIGNAL_KINDS)
+
+    def A(n, sf_type, source, subject, desc, day):
+        return Activity(
+            id=f"00TSYN-{idx}-sig{n}", type=sf_type, subject=subject,
+            activity_date=today - timedelta(days=day),
+            description=desc, source=source,
+        )
+
+    # Real CentralReach products/modules referenced for credibility:
+    # ScheduleAI(R), NoteDraftAI(TM), NoteGuardAI(TM), ClaimCheckAI(R),
+    # CR Essentials (small-practice tier), CR Institute (training), plus core
+    # clinical data collection / billing / RCM / claims / analytics modules.
+    # Real SaaS source silos: Gong, Zendesk, Email; CentralReach product
+    # telemetry via "CentralReach Usage" API. Salesforce is the #1 source
+    # (added by the pattern's benign Salesforce activity).
+    if kind == "multi_site":
+        sites = rng.choice([2, 3, 4])
+        acts = [
+            A(1, "Call", "Gong", "[Gong] QBR call",
+              f"Clinical Director said they're opening {sites} new clinic locations in Q4 and 'need CentralReach to work across every site with one rollup'.", rng.randint(40, 55)),
+            A(2, "Note", "CentralReach Usage", "[CentralReach Usage] Module telemetry",
+              f"Scheduling + clinical data collection volume up {rng.choice([180,220,260,310])}% over 60 days; single-org Analyze reporting cap hit {rng.randint(3,7)}x this month.", rng.randint(18, 30)),
+            A(3, "Email", "Email", "[Email] Ops thread",
+              "Ops lead asked about per-location user provisioning and one consolidated CentralReach invoice across sites.", rng.randint(8, 16)),
+        ]
+    elif kind == "module_expansion":
+        acts = [
+            A(1, "Call", "Gong", "[Gong] Billing review call",
+              "Billing lead vented on the call about payer denials and the hours spent scrubbing claims by hand before submission.", rng.randint(38, 52)),
+            A(2, "Note", "Zendesk", "[Zendesk] Ticket cluster",
+              f"{rng.choice([4,5,6,8])} tickets in 30 days about rejected/resubmitted claims; CSM gave a manual workaround each time.", rng.randint(15, 28)),
+            A(3, "Note", "CentralReach Usage", "[CentralReach Usage] Claims telemetry",
+              f"Claims module denial rate {rng.choice([12,15,18,22])}%; account is NOT entitled to ClaimCheckAI(R) (pre-submission claim audit).", rng.randint(6, 14)),
+        ]
+    elif kind == "seat_expansion":
+        acts = [
+            A(1, "Email", "Email", "[Email] HR planning thread",
+              f"HR mentioned hiring {rng.choice([8,12,15,20])} new BCBAs and RBTs next quarter across two programs.", rng.randint(35, 50)),
+            A(2, "Note", "CentralReach Usage", "[CentralReach Usage] License telemetry",
+              f"Active CentralReach seats at {rng.choice([94,96,98])}% of licensed; {rng.randint(3,7)} shared logins detected (same creds, multiple IPs).", rng.randint(12, 24)),
+            A(3, "Call", "Gong", "[Gong] Practice manager call",
+              "Practice manager asked about volume/seat pricing 'once we add a bunch more clinicians this year'.", rng.randint(5, 12)),
+        ]
+    elif kind == "tier_upgrade":
+        acts = [
+            A(1, "Note", "CentralReach Usage", "[CentralReach Usage] Tier-limit telemetry",
+              f"On CR Essentials; hit Essentials limits {rng.randint(6,14)}x/month — full RCM, custom Analyze reporting, and API access locked. Upgrade prompt clicked {rng.randint(18,40)}x.", rng.randint(30, 48)),
+            A(2, "Call", "Gong", "[Gong] Payer-audit prep call",
+              "Director asked about advanced RCM, NoteGuardAI(TM) documentation review, and API access — full-platform features — ahead of a payer audit.", rng.randint(16, 26)),
+            A(3, "Note", "Zendesk", "[Zendesk] Enterprise request",
+              "Submitted a request via support for SSO + audit logs (enterprise-tier) to pass a compliance review.", rng.randint(6, 13)),
+        ]
+    else:  # services_attach
+        acts = [
+            A(1, "Note", "Zendesk", "[Zendesk] How-to ticket pattern",
+              f"{rng.randint(5,9)} 'how do I' tickets in 45 days on scheduling + data collection; low self-serve adoption.", rng.randint(33, 50)),
+            A(2, "Note", "CentralReach Usage", "[CentralReach Usage] Adoption telemetry",
+              f"Onboarding/clinical data collection adoption at {rng.choice([35,42,48])}% {rng.randint(80,110)} days post go-live; ScheduleAI(R) and NoteDraftAI(TM) unused.", rng.randint(14, 26)),
+            A(3, "Email", "Email", "[Email] Champion note",
+              "Champion asked, half-joking, 'is there any way someone could just come train our team?' — candidate for CR Institute.", rng.randint(4, 11)),
+        ]
+    return kind, acts
+
+
+def _pattern_hidden_expansion(rng: random.Random, name: str, industry: str, idx: int) -> AccountGraph:
+    """Healthy existing customer with a latent expansion only visible by
+    fusing Gong + Email + Product + Support. No open expansion Opp by design."""
+    today = date.today()
+    contacts = _make_contacts(rng, 2, today, fresh=True, account_idx=idx)
+    _kind, signal_acts = _signal_activities(rng, idx, today)
+    benign = Activity(
+        id=f"00TSYN-{idx}-0", type="Task", subject="Quarterly check-in logged",
+        activity_date=today - timedelta(days=rng.randint(20, 40)),
+        description="Routine CSM check-in. Account marked healthy, renewal closed.",
+        source="Salesforce", related_to_opp_id=f"006SYN-{idx}-Renewal",
+    )
+    return AccountGraph(
+        account=Account(
+            id=f"001SYN-{idx}", name=name, industry=industry,
+            arr=float(rng.choice([3_200_000, 5_400_000, 8_400_000, 11_900_000, 16_500_000])),
+            health_score=rng.randint(74, 92),
+            owner_id=f"005OWN-{rng.randint(1, 4)}",
+        ),
+        contacts=contacts,
+        opportunities=[Opportunity(
+            id=f"006SYN-{idx}-Renewal", name=f"{name.split()[0]} Annual Renewal",
+            account_id=f"001SYN-{idx}", stage="Closed Won",
+            amount=float(rng.choice([120_000, 175_000, 240_000, 320_000, 410_000])),
+            close_date=today - timedelta(days=rng.randint(20, 60)),
+            days_in_stage=0, probability=100,
+        )],
+        activities=[benign] + signal_acts,
+    )
+
+
 PATTERNS = [
     ("at_risk_budget", _pattern_at_risk_budget),
     ("at_risk_stale", _pattern_at_risk_stale),
     ("healthy_active", _pattern_healthy_active),
     ("healthy_negotiation", _pattern_healthy_negotiation),
     ("mixed_addon", _pattern_mixed_addon),
+    ("hidden_expansion", _pattern_hidden_expansion),
 ]
-# Weighted: tilt slightly toward at-risk so the dashboard has interesting risk content.
-PATTERN_WEIGHTS = [0.27, 0.18, 0.25, 0.15, 0.15]
+# Weighted: keep enough at-risk content for the risk dashboard, and a strong
+# ~25% hidden_expansion share so the opportunity dashboard is well populated.
+PATTERN_WEIGHTS = [0.22, 0.13, 0.18, 0.12, 0.10, 0.25]
 
 
-def build_expanded_set(n_synthetic: int = 25) -> list[tuple[str, AccountGraph]]:
-    """Return [(label, AccountGraph)] of (5 real fixtures) + n_synthetic generated."""
+def build_expanded_set(n_synthetic: int = 85) -> list[tuple[str, AccountGraph]]:
+    """Return [(label, AccountGraph)] of (5 real fixtures) + n_synthetic generated.
+    Default 85 → ~90 total accounts (5 hand-crafted + 85 synthetic)."""
     rng = random.Random(RANDOM_SEED)
     out: list[tuple[str, AccountGraph]] = []
     for label, factory in ALL_FIXTURES.items():
@@ -341,7 +455,7 @@ def build_expanded_set(n_synthetic: int = 25) -> list[tuple[str, AccountGraph]]:
 
 
 def main() -> None:
-    expanded = build_expanded_set(n_synthetic=25)
+    expanded = build_expanded_set()
     print(f"Built {len(expanded)} AccountGraphs:")
     by_pattern: dict[str, int] = {}
     for label, _ in expanded:

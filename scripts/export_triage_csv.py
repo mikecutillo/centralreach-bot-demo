@@ -93,7 +93,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="0 = no limit")
     args = parser.parse_args()
 
-    expanded = build_expanded_set(n_synthetic=25)
+    expanded = build_expanded_set()
     if args.limit > 0:
         expanded = expanded[: args.limit]
 
